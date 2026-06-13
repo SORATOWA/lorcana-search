@@ -1,0 +1,323 @@
+API仕様は /cards/all とページング上限1000件、レスポンスの Name / Cost / Color / Rarity / Image 等を前提にしています。(Lorcana API) (Lorcana API) (Lorcana API)
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lorcana Arcana Search</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            navy: "#071225",
+            navy2: "#0d1b33",
+            gold: "#d9b45b",
+            gold2: "#f7df9e"
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      background:
+        radial-gradient(circle at 20% 10%, rgba(217,180,91,.18), transparent 28%),
+        radial-gradient(circle at 80% 0%, rgba(99,102,241,.16), transparent 30%),
+        linear-gradient(135deg, #030712, #071225 45%, #0d1b33);
+    }
+    .glass {
+      background: rgba(7,18,37,.72);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(217,180,91,.25);
+      box-shadow: 0 20px 60px rgba(0,0,0,.35);
+    }
+    .card-img {
+      transition: transform .25s ease, filter .25s ease;
+    }
+    .card-img:hover {
+      transform: translateY(-6px) scale(1.03);
+      filter: drop-shadow(0 0 18px rgba(217,180,91,.45));
+    }
+  </style>
+</head>
+
+<body class="min-h-screen text-slate-100">
+  <header class="px-5 py-8 md:px-10">
+    <div class="mx-auto max-w-7xl">
+      <div class="glass rounded-3xl p-6 md:p-8">
+        <p class="text-gold text-sm tracking-[.35em] uppercase">Disney Lorcana TCG</p>
+        <h1 class="mt-3 text-3xl md:text-5xl font-black">
+          Lorcana Arcana Search
+        </h1>
+        <p class="mt-3 text-slate-300">
+          無料APIからカード情報を取得し、名前・インク・コスト・レアリティで検索できます。
+        </p>
+
+        <div class="mt-5 flex flex-wrap gap-3 items-center">
+          <div id="google_translate_element" class="rounded-xl overflow-hidden bg-white/90 text-black px-2 py-1"></div>
+          <button id="reloadBtn" class="rounded-xl border border-gold/40 px-4 py-2 text-gold hover:bg-gold hover:text-navy transition">
+            再読み込み
+          </button>
+          <span id="status" class="text-sm text-slate-400">カードデータを取得中...</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="px-5 pb-12 md:px-10">
+    <section class="mx-auto max-w-7xl glass rounded-3xl p-5 md:p-6">
+      <div class="grid gap-4 md:grid-cols-5">
+        <input id="nameSearch" class="md:col-span-2 rounded-2xl bg-white/10 border border-white/10 px-4 py-3 outline-none focus:border-gold" placeholder="カード名で検索 / Search name" />
+
+        <select id="inkFilter" class="rounded-2xl bg-navy2 border border-white/10 px-4 py-3 outline-none focus:border-gold">
+          <option value="">すべてのインク</option>
+        </select>
+
+        <select id="costFilter" class="rounded-2xl bg-navy2 border border-white/10 px-4 py-3 outline-none focus:border-gold">
+          <option value="">すべてのコスト</option>
+        </select>
+
+        <select id="rarityFilter" class="rounded-2xl bg-navy2 border border-white/10 px-4 py-3 outline-none focus:border-gold">
+          <option value="">すべてのレアリティ</option>
+        </select>
+      </div>
+
+      <div class="mt-5 flex justify-between items-center">
+        <p id="count" class="text-slate-300">0件</p>
+        <button id="clearBtn" class="text-sm text-gold hover:text-gold2">フィルター解除</button>
+      </div>
+    </section>
+
+    <section id="grid" class="mx-auto mt-8 max-w-7xl grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-5"></section>
+  </main>
+
+  <div id="modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 p-4">
+    <div class="glass relative max-h-[92vh] w-full max-w-5xl overflow-auto rounded-3xl p-5 md:p-7">
+      <button id="closeModal" class="absolute right-5 top-5 text-2xl text-gold hover:text-gold2">&times;</button>
+      <div id="modalContent" class="grid gap-6 md:grid-cols-[340px_1fr]"></div>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = "https://api.lorcana-api.com/cards/all";
+    const PAGE_SIZE = 1000;
+
+    let allCards = [];
+    let filteredCards = [];
+
+    const $ = id => document.getElementById(id);
+
+    const inkJP = {
+      Amber: "アンバー",
+      Amethyst: "アメジスト",
+      Emerald: "エメラルド",
+      Ruby: "ルビー",
+      Sapphire: "サファイア",
+      Steel: "スティール"
+    };
+
+    const rarityJP = {
+      Common: "コモン",
+      Uncommon: "アンコモン",
+      Rare: "レア",
+      "Super Rare": "スーパーレア",
+      "Super-Rare": "スーパーレア",
+      Legendary: "レジェンダリー",
+      Enchanted: "エンチャンテッド",
+      Promo: "プロモ"
+    };
+
+    function jp(value, dict) {
+      return dict[value] ? `${dict[value]} / ${value}` : value || "-";
+    }
+
+    async function fetchAllCards() {
+      $("status").textContent = "カードデータを取得中...";
+      $("grid").innerHTML = "";
+
+      const cards = [];
+      let page = 1;
+
+      while (true) {
+        const url = `${API_BASE}?pagesize=${PAGE_SIZE}&page=${page}`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`API error: ${res.status}`);
+
+        const data = await res.json();
+        if (!Array.isArray(data) || data.length === 0) break;
+
+        cards.push(...data);
+        $("status").textContent = `${cards.length}件取得中...`;
+
+        if (data.length < PAGE_SIZE) break;
+        page++;
+        if (page > 20) break;
+      }
+
+      allCards = cards;
+      filteredCards = cards;
+      setupFilters(cards);
+      applyFilters();
+      $("status").textContent = `${cards.length}件のカードを読み込みました`;
+    }
+
+    function setupFilters(cards) {
+      const inks = [...new Set(cards.map(c => c.Color).filter(Boolean))].sort();
+      const costs = [...new Set(cards.map(c => c.Cost).filter(v => v !== undefined && v !== null))].sort((a,b) => a-b);
+      const rarities = [...new Set(cards.map(c => c.Rarity).filter(Boolean))].sort();
+
+      fillSelect("inkFilter", inks, v => jp(v, inkJP));
+      fillSelect("costFilter", costs, v => `${v}`);
+      fillSelect("rarityFilter", rarities, v => jp(v, rarityJP));
+    }
+
+    function fillSelect(id, values, labelFn) {
+      const select = $(id);
+      const first = select.options[0].outerHTML;
+      select.innerHTML = first + values.map(v => `<option value="${escapeHtml(v)}">${escapeHtml(labelFn(v))}</option>`).join("");
+    }
+
+    function applyFilters() {
+      const name = $("nameSearch").value.trim().toLowerCase();
+      const ink = $("inkFilter").value;
+      const cost = $("costFilter").value;
+      const rarity = $("rarityFilter").value;
+
+      filteredCards = allCards.filter(card => {
+        return (!name || String(card.Name || "").toLowerCase().includes(name))
+          && (!ink || card.Color === ink)
+          && (!cost || String(card.Cost) === cost)
+          && (!rarity || card.Rarity === rarity);
+      });
+
+      renderGrid(filteredCards);
+    }
+
+    function renderGrid(cards) {
+      $("count").textContent = `${cards.length}件`;
+      $("grid").innerHTML = cards.map((card, i) => `
+        <article class="group rounded-2xl border border-gold/20 bg-white/5 p-2 hover:bg-white/10 transition cursor-pointer" onclick="openCard(${i})">
+          <img class="card-img w-full rounded-xl bg-navy2" src="${escapeAttr(card.Image)}" alt="${escapeAttr(card.Name)}" loading="lazy" onerror="this.src='https://placehold.co/300x420/071225/d9b45b?text=No+Image';" />
+          <div class="p-2">
+            <h3 class="line-clamp-2 text-sm font-bold">${escapeHtml(card.Name)}</h3>
+            <p class="mt-1 text-xs text-gold">${escapeHtml(jp(card.Color, inkJP))} ・ ${escapeHtml(jp(card.Rarity, rarityJP))}</p>
+          </div>
+        </article>
+      `).join("");
+    }
+
+    window.openCard = function(index) {
+      const card = filteredCards[index];
+      if (!card) return;
+
+      $("modalContent").innerHTML = `
+        <div>
+          <img class="w-full rounded-2xl shadow-2xl shadow-black/50" src="${escapeAttr(card.Image)}" alt="${escapeAttr(card.Name)}" />
+        </div>
+        <div class="pr-8">
+          <p class="text-gold tracking-[.25em] uppercase text-xs">${escapeHtml(card.Set_Name || "")}</p>
+          <h2 class="mt-2 text-3xl font-black text-gold2">${escapeHtml(card.Name)}</h2>
+
+          <div class="mt-5 grid grid-cols-2 gap-3 text-sm">
+            ${detail("インク", jp(card.Color, inkJP))}
+            ${detail("コスト", card.Cost)}
+            ${detail("レアリティ", jp(card.Rarity, rarityJP))}
+            ${detail("タイプ", card.Type)}
+            ${detail("インク化", card.Inkable ? "可能 / Inkable" : "不可 / Not inkable")}
+            ${detail("アーティスト", card.Artist)}
+            ${card.Strength !== undefined ? detail("Strength", card.Strength) : ""}
+            ${card.Willpower !== undefined ? detail("Willpower", card.Willpower) : ""}
+            ${card.Lore !== undefined ? detail("Lore", card.Lore) : ""}
+          </div>
+
+          ${textBlock("本文 / Body Text", card.Body_Text)}
+          ${textBlock("フレーバー / Flavor Text", card.Flavor_Text)}
+          ${textBlock("分類 / Classifications", card.Classifications)}
+
+          <p class="mt-6 text-xs text-slate-500">
+            Set ID: ${escapeHtml(card.Set_ID || "-")} / Set No: ${escapeHtml(card.Set_Num || "-")}
+          </p>
+        </div>
+      `;
+
+      $("modal").classList.remove("hidden");
+      $("modal").classList.add("flex");
+    };
+
+    function detail(label, value) {
+      return `
+        <div class="rounded-2xl border border-white/10 bg-white/5 p-3">
+          <p class="text-xs text-slate-400">${escapeHtml(label)}</p>
+          <p class="mt-1 font-bold">${escapeHtml(value ?? "-")}</p>
+        </div>
+      `;
+    }
+
+    function textBlock(label, text) {
+      if (!text) return "";
+      return `
+        <section class="mt-5 rounded-2xl border border-gold/20 bg-black/20 p-4">
+          <h3 class="text-gold font-bold">${escapeHtml(label)}</h3>
+          <p class="mt-2 whitespace-pre-line text-slate-200">${escapeHtml(text)}</p>
+        </section>
+      `;
+    }
+
+    function closeModal() {
+      $("modal").classList.add("hidden");
+      $("modal").classList.remove("flex");
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? "").replace(/[&<>"']/g, s => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#039;"
+      }[s]));
+    }
+
+    function escapeAttr(value) {
+      return escapeHtml(value).replace(/`/g, "&#096;");
+    }
+
+    ["nameSearch", "inkFilter", "costFilter", "rarityFilter"].forEach(id => {
+      $(id).addEventListener("input", applyFilters);
+      $(id).addEventListener("change", applyFilters);
+    });
+
+    $("clearBtn").addEventListener("click", () => {
+      $("nameSearch").value = "";
+      $("inkFilter").value = "";
+      $("costFilter").value = "";
+      $("rarityFilter").value = "";
+      applyFilters();
+    });
+
+    $("reloadBtn").addEventListener("click", fetchAllCards);
+    $("closeModal").addEventListener("click", closeModal);
+    $("modal").addEventListener("click", e => {
+      if (e.target.id === "modal") closeModal();
+    });
+
+    fetchAllCards().catch(err => {
+      console.error(err);
+      $("status").textContent = "カードデータの取得に失敗しました。APIやCORSの状態を確認してください。";
+    });
+  </script>
+
+  <script>
+    function googleTranslateElementInit() {
+      new google.translate.TranslateElement({
+        pageLanguage: "en",
+        includedLanguages: "ja,en",
+        layout: google.translate.TranslateElement.InlineLayout.SIMPLE
+      }, "google_translate_element");
+    }
+  </script>
+  <script src="//translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"></script>
+</body>
+</html>
